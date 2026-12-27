@@ -22,7 +22,7 @@ img,.ava{width:130px;height:130px;border-radius:50%;object-fit:cover;display:blo
 <div id="live"></div><div id="bid"></div><div id="panel"></div><div id="past"></div><div id="sold" class="big"></div>
 <script>
 // 1. Paste your two Supabase values here
-const URL_ = "PASTE_PROJECT_URL", KEY = "PASTE_ANON_PUBLIC_KEY";
+const URL_ = "https://klhoboghnmonqjxzelgm.supabase.co", KEY = "sb_publishable_WTv1ETdAI5tL67u1BbksLA_bW2f3Q02";
 
 const db = supabase.createClient(URL_, KEY), $ = id => document.getElementById(id);
 const esc = t => String(t??'').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
