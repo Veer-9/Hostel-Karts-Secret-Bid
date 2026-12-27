@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hostel Karts</title>
+<link href="https://fonts.googleapis.com/css2?family=Russo+One&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<style>
+body{margin:0;background:#0a1030;color:#fff;font:16px system-ui,sans-serif;padding:12px;max-width:520px;margin:auto}
+body:before{content:"";display:block;height:14px;background:repeating-conic-gradient(#fff 0 25%,#000 0 50%) 0/14px 14px}
+h1,h2,h3,.big{font-family:"Russo One",Impact,sans-serif;text-align:center}
+h1{color:#ffc933}
+button,input,select{font:inherit;padding:12px;margin:4px 0;border-radius:8px;border:2px solid #34407a;background:#17204d;color:#fff;box-sizing:border-box}
+input,.wide{width:100%}
+.go{background:#3dff8f;color:#04210f;font-family:"Russo One",sans-serif;font-size:1.3rem}
+button:disabled{opacity:.4}
+.card{border:2px solid #34407a;border-radius:12px;padding:10px;margin:10px 0}
+img,.ava{width:130px;height:130px;border-radius:50%;object-fit:cover;display:block;margin:auto;background:#17204d;font-size:80px;text-align:center;line-height:130px}
+.big{font-size:3rem;color:#ffc933;margin:6px}
+#sold{position:fixed;inset:35% 0 auto;background:#ffc933;color:#0a1030;padding:20px;display:none;animation:pop .4s}
+@keyframes pop{from{transform:scale(3) rotate(-12deg)}}
+</style></head><body>
+<h1>Hostel Karts: Secret Bid</h1>
+<div id="live"></div><div id="bid"></div><div id="panel"></div><div id="past"></div><div id="sold" class="big"></div>
+<script>
+// 1. Paste your two Supabase values here
+const URL_ = "PASTE_PROJECT_URL", KEY = "PASTE_ANON_PUBLIC_KEY";
+
+const db = supabase.createClient(URL_, KEY), $ = id => document.getElementById(id);
+const esc = t => String(t??'').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+let S, P=[], pin='', role='', offset=0, muted=false, ac, lastTick;
+
+function beep(f,d=.12){ if(muted||!ac) return; const o=ac.createOscillator(),g=ac.createGain(); o.frequency.value=f; g.gain.value=.1; o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime+d); }
+document.addEventListener('click',()=>{ac ||= new AudioContext(); ac.resume()});
+
+async function rpc(action,data={}){
+  const {error}=await db.rpc('act',{p_pin:pin,p_action:action,d:data});
+  if(error && action!=='settle') alert(error.message);
+  await load(); return !error;
+}
+async function load(){
+  const [r,p]=await Promise.all([db.from('room').select('state').single(), db.from('players').select().order('name')]);
+  if(r.error) return $('live').textContent='Cannot connect. Check the URL and key.';
+  const old=S, oldP=JSON.stringify(P); S=r.data.state; P=p.data||[];
+  if(old){
+    if(S.log.length>old.log.length){ const l=S.log.at(-1); $('sold').innerHTML=`SOLD!<br><small>${esc(l.name)} to ${esc(S.teams[l.team].name)} for ${l.price}${l.other==null?'':' (other bid: '+l.other+')'}</small>`; $('sold').style.display='block'; setTimeout(()=>$('sold').style.display='none',2500); beep(880,.5); }
+    else if(S.cur?.id!==old.cur?.id) beep(520,.3);
+    else if(S.bid>old.bid) beep(700);
+  }
+  draw();
+  if(!old || old.status!==S.status) past();
+  // redraw the control panel only when needed, so typing is not lost
+  if(!old || old.status!==S.status || oldP!==JSON.stringify(P)) panel();
+}
+const face = p => p.photo ? `<img src="${esc(p.photo)}" alt="">` : '<div class="ava">🏎️</div>';
+const limit = t => { const need=S.size-S.teams[t].roster.length; return need>0 ? S.teams[t].budget-S.reserve*(need-1) : 0; };
+
+function draw(){
+  let h=`<p style="text-align:center">${{setup:'Waiting for the admin to set up',ready:'Teams are ready',live:'Auction is live',paused:'Paused',done:'Final: Team 1 vs Team 2',ended:'Auction ended early'}[S.status]}</p>`;
+  if(S.cur) h+=`<div class="card">${face(S.cur)}<h2>${esc(S.cur.name)}</h2><h3>Secret bids: ${(S.locked||[]).length} locked</h3><div class="big" id="clock"></div></div>`;
+  bidBox();
+  (S.teams||[]).forEach((t,i)=>{
+    h+=`<div class="card"><h3>Team ${i+1}: ${esc(t.name)} (captain)</h3>${t.roster.map(p=>`<div>${esc(p.name)}: ${p.price}</div>`).join('')}<p>Spent ${1200-t.budget}. Left ${t.budget}. Max bid ${limit(i)}.</p></div>`;
+  });
+  if(S.log.length){
+    const top=S.log.reduce((a,b)=>b.price>a.price?b:a);
+    h+=`<div class="card">Most expensive: ${esc(top.name)} (${top.price})<h3>History</h3>${S.log.map((l,i)=>`<div>${i+1}. ${esc(l.name)} to ${esc(S.teams[l.team].name)} for ${l.price}</div>`).join('')}</div>`;
+  }
+  $('live').innerHTML=h;
+}
+async function past(){
+  const {data}=await db.from('past').select().order('id',{ascending:false}).limit(20);
+  if(!data?.length) return;
+  $('past').innerHTML='<h3>Past auctions</h3>'+data.map(a=>`<details class="card"><summary>${esc(a.played_on)}: ${a.state.teams.map(t=>esc(t.name)).join(' vs ')}</summary>${a.state.teams.map(t=>`<h3>Team ${esc(t.name)}</h3>${t.roster.map(p=>`<div>${esc(p.name)}: ${p.price}</div>`).join('')}<p>Points left: ${t.budget}</p>`).join('')}</details>`).join('');
+}
+function watch(){ role='viewer'; panel(); }
+// redrawn only when something changes, so a typed number is not wiped
+let boxKey;
+function bidBox(){
+  const me = role==='c0'?0:role==='c1'?1:-1;
+  const locked = me>=0 && (S.locked||[]).includes(me);
+  const key=[me,S.cur?.id,S.status,locked,S.log.length].join();
+  if(key===boxKey) return; boxKey=key;
+  if(me<0 || !S.cur || S.status!=='live' || limit(me)<S.open) return $('bid').innerHTML='';
+  $('bid').innerHTML = locked ? '<div class="card big">Locked ✅</div>' :
+    `<div class="card"><input id="amt" type="number" inputmode="numeric" placeholder="Your number: ${S.open} to ${limit(me)}"><button class="go wide" onclick="rpc('bid',{pid:'${S.cur.id}',amount:parseInt($('amt').value)||0})">Lock my bid</button></div>`;
+}
+function panel(){
+  let h=`<button onclick="muted=!muted;this.textContent=muted?'Sound off':'Sound on'">${muted?'Sound off':'Sound on'}</button>`;
+  if(!role) h+=`<div class="card"><button class="go wide" onclick="watch()">Watch as spectator (no PIN)</button><p>Captain or admin login</p><input id="pin" type="password" placeholder="Your PIN"><button class="wide" onclick="login()">Log in</button></div>`;
+  if(role==='admin'){
+    h+=`<div class="card">`+['start','pause','resume','undo','end'].map(a=>`<button onclick="(!['undo','end'].includes('${a}')||confirm('Sure?'))&&rpc('${a}')">${a}</button> `).join('');
+    if(!['live','paused'].includes(S.status)){
+      h+=`<h3>Add player</h3><input id="nm" placeholder="Name"><button class="wide" onclick="rpc('add',{name:$('nm').value.trim()})">Add player</button><h3>Who is playing today?</h3>`;
+      h+=P.map(p=>`<div><label><input type="checkbox" style="width:auto" value="${p.id}"> ${esc(p.name)}</label> <button onclick="confirm('Delete?')&&rpc('del',{id:'${p.id}'})">Delete</button></div>`).join('');
+      const opts=P.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+      h+=[1,2].map(n=>`<p>Captain ${n} <select id="c${n}">${opts}</select><input id="p${n}" placeholder="Captain ${n} PIN (6+ digits)"></p>`).join('');
+      h+=[['open','Opening bid',50],['reserve','Saved per empty spot',50]].map(f=>`<label>${f[1]}<input id="${f[0]}" type="number" value="${f[2]}"></label>`).join('');
+      h+=`<button class="go wide" onclick="create()">Create auction</button>`;
+    }
+    h+='</div>';
+  }
+  $('panel').innerHTML=h;
+}
+function create(){
+  const ids=[...document.querySelectorAll('#panel input:checked')].map(x=>x.value), v=id=>$(id).value;
+  rpc('create',{ids,c1:v('c1'),c2:v('c2'),pin1:v('p1'),pin2:v('p2'),open:+v('open'),inc:25,reserve:+v('reserve')});
+}
+async function login(p){
+  pin=p||$('pin').value;
+  if(!await rpc('login')) return;
+  // find which role this PIN belongs to
+  const {data,error}=await db.rpc('my_role',{p_pin:pin});
+  if(error) return alert(error.message);
+  role=data; draw(); panel();
+}
+setInterval(()=>{
+  if(!S?.cur||!$('clock')) return;
+  if(S.status!=='live') return $('clock').textContent='Paused';
+  const left=Math.max(0,Math.ceil((S.ends-Date.now()-offset)/1000));
+  $('clock').textContent=left+'s';
+  if(left<=3 && left!==lastTick) beep(300);
+  lastTick=left;
+  if(!left) rpc('settle');   // the server checks the time again
+},500);
+(async()=>{
+  const {data}=await db.rpc('now_ms'); offset=data-Date.now();
+  await load();
+  db.channel('k').on('postgres_changes',{event:'*',schema:'public'},load).subscribe();
+  setInterval(load,4000); // backup if the phone lost connection
+})();
+</script></body></html>
